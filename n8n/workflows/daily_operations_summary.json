@@ -1,0 +1,430 @@
+{
+  "id": "flowopsSummary01",
+  "name": "daily_operations_summary",
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "f6366c43-bdbe-499a-aa52-170369e36e98",
+      "name": "Note: Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -360
+      ],
+      "parameters": {
+        "content": "## Daily operations summary\n**Triggers:** every day at 08:00 (container timezone, `GENERIC_TIMEZONE`) **or** POST /webhook/flowops/daily-summary (the *Run daily summary now* button).\n\nCollects the last 24h from PostgreSQL, composes a plain-text summary and emails `OPS_NOTIFICATION_EMAIL` if SMTP is configured; otherwise the summary is logged as a **pending** notification.",
+        "width": 460,
+        "height": 250,
+        "color": 4
+      }
+    },
+    {
+      "id": "f31fdd4a-a34b-47f0-a298-2783f4d00a91",
+      "name": "Every Day at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -80
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3643e5f8-8352-480c-a1ba-61fbf701b39e",
+      "name": "Run Now Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        120
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "flowops/daily-summary",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "a2fa5321-ba83-4b60-a62a-2019c0c8ae66",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "flowopsSecret001",
+          "name": "FlowOps Shared Secret"
+        }
+      }
+    },
+    {
+      "id": "9cddec9f-d2ea-4b4b-ac19-d5413eb4ed1d",
+      "name": "Collect 24h Statistics",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        240,
+        20
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  count(*) FILTER (WHERE created_at > now() - interval '24 hours')                                  AS new_24h,\n  count(*) FILTER (WHERE resolved_at > now() - interval '24 hours')                                 AS resolved_24h,\n  count(*) FILTER (WHERE status NOT IN ('Resolved','Closed'))                                       AS open_total,\n  count(*) FILTER (WHERE priority = 'Critical' AND status NOT IN ('Resolved','Closed'))             AS critical_open,\n  count(*) FILTER (WHERE priority = 'High' AND status NOT IN ('Resolved','Closed'))                 AS high_open,\n  count(*) FILTER (WHERE requires_manual_review AND status NOT IN ('Resolved','Closed'))            AS manual_review_open,\n  round((avg(extract(epoch FROM resolved_at - created_at) / 3600)\n        FILTER (WHERE resolved_at > now() - interval '24 hours'))::numeric, 1)                      AS avg_resolution_hours_24h,\n  (SELECT coalesce(json_agg(x ORDER BY x.n DESC), '[]'::json) FROM (\n     SELECT category, count(*) AS n FROM complaints WHERE created_at > now() - interval '24 hours' GROUP BY category) x) AS by_category\nFROM complaints;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c587a04c-6c2f-4e9e-adf7-feb65b9c639c",
+      "name": "Report Database Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        240
+      ],
+      "parameters": {
+        "jsCode": "// Database unavailable: nothing can be logged to PostgreSQL. The execution itself is visible in n8n.\nreturn [{ json: { ok: false, message: 'Daily summary failed: database error — ' + String($input.first().json.error?.message ?? $input.first().json.error ?? 'unknown').slice(0, 200) } }];"
+      }
+    },
+    {
+      "id": "a9ea7709-16f7-41ef-a8c4-3b6fd9631c25",
+      "name": "Compose Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const s = $input.first().json;\nconst day = new Date().toISOString().slice(0, 10);\nconst cats = (s.by_category || []).map((c) => `  - ${c.category}: ${c.n}`).join('\\n') || '  - none';\nconst subject = `[FlowOps] Daily operations summary ${day}: ${s.new_24h} new, ${s.open_total} open`;\nconst text = [\n  `FlowOps daily operations summary — ${day}`,\n  '',\n  `New complaints (24h): ${s.new_24h}`,\n  `Resolved (24h): ${s.resolved_24h}`,\n  `Average resolution time of those (h): ${s.avg_resolution_hours_24h ?? 'n/a'}`,\n  `Open complaints: ${s.open_total}  (Critical: ${s.critical_open}, High: ${s.high_open})`,\n  `Awaiting manual review: ${s.manual_review_open}`,\n  '',\n  'New complaints by category (24h):',\n  cats,\n  '',\n  `Dashboard: ${($env.FLOWOPS_PUBLIC_URL || 'http://localhost:3010')}`,\n].join('\\n');\nreturn [{ json: { stats: s, recipient: $env.OPS_NOTIFICATION_EMAIL || '', subject, text } }];"
+      }
+    },
+    {
+      "id": "5282746a-d38c-44c5-a3a8-f569f2db8486",
+      "name": "SMTP Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        700,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "19886b33-10ab-4479-a07f-a0b0202f75f3",
+              "leftValue": "={{ Boolean($env.SMTP_HOST) && Boolean($env.OPS_NOTIFICATION_EMAIL) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "52279ac5-8248-427e-a79d-017fc95ccd77",
+      "name": "Send Summary Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        920,
+        -120
+      ],
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_FROM || 'flowops@example.com' }}",
+        "toEmail": "={{ $json.recipient }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "flowopsSmtp00001",
+          "name": "FlowOps SMTP"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "d718b157-c8b7-4dac-a6fe-24f15f2dd101",
+      "name": "Log Notification: Sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1140,
+        -220
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (complaint_id, kind, recipient, subject, status, reason, workflow, sent_at)\nSELECT NULLIF(j->>'complaint_id','')::uuid, j->>'kind', NULLIF(j->>'recipient',''), j->>'subject', j->>'status', j->>'reason', j->>'workflow',\n       CASE WHEN j->>'status' = 'sent' THEN now() END\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id, status;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ complaint_id: '', kind: 'daily_summary', recipient: $('Compose Summary').first().json.recipient, subject: $('Compose Summary').first().json.subject, status: 'sent', reason: 'Accepted by the SMTP server.', workflow: 'daily_operations_summary' }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      }
+    },
+    {
+      "id": "4fa15e58-fcfe-4312-a227-394287756307",
+      "name": "Log Notification: Failed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1140,
+        -40
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (complaint_id, kind, recipient, subject, status, reason, workflow, sent_at)\nSELECT NULLIF(j->>'complaint_id','')::uuid, j->>'kind', NULLIF(j->>'recipient',''), j->>'subject', j->>'status', j->>'reason', j->>'workflow',\n       CASE WHEN j->>'status' = 'sent' THEN now() END\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id, status;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ complaint_id: '', kind: 'daily_summary', recipient: $('Compose Summary').first().json.recipient, subject: $('Compose Summary').first().json.subject, status: 'failed', reason: 'SMTP error: ' + String($json.error?.message ?? $json.error ?? 'unknown').slice(0, 300), workflow: 'daily_operations_summary' }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      }
+    },
+    {
+      "id": "80587e3e-acf6-48fa-a308-d9b58b5f60a9",
+      "name": "Log Notification: Pending",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1140,
+        140
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (complaint_id, kind, recipient, subject, status, reason, workflow, sent_at)\nSELECT NULLIF(j->>'complaint_id','')::uuid, j->>'kind', NULLIF(j->>'recipient',''), j->>'subject', j->>'status', j->>'reason', j->>'workflow',\n       CASE WHEN j->>'status' = 'sent' THEN now() END\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id, status;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ complaint_id: '', kind: 'daily_summary', recipient: $('Compose Summary').first().json.recipient, subject: $('Compose Summary').first().json.subject, status: 'pending', reason: 'SMTP or OPS_NOTIFICATION_EMAIL not configured; summary was not emailed.', workflow: 'daily_operations_summary' }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      }
+    },
+    {
+      "id": "0eb6f328-ca04-44a5-a48e-8e2477cc962d",
+      "name": "Log Automation Event",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1360,
+        -40
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automation_events (workflow, level, event, message, complaint_id, details)\nSELECT j->>'workflow', j->>'level', j->>'event', j->>'message', NULLIF(j->>'complaint_id','')::uuid, j->'details'\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ workflow: 'daily_operations_summary', level: $json.status === 'failed' ? 'error' : $json.status === 'pending' ? 'warning' : 'info', event: 'daily_summary_' + $json.status, message: 'Daily summary: ' + $('Compose Summary').first().json.stats.new_24h + ' new, ' + $('Compose Summary').first().json.stats.open_total + ' open; email ' + ($json.status === 'sent' ? 'sent' : $json.status === 'failed' ? 'failed' : 'pending (SMTP not configured)') + '.', details: $('Compose Summary').first().json.stats }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "dab17c4c-0690-423b-adb7-854382824389",
+      "name": "Build Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        -40
+      ],
+      "parameters": {
+        "jsCode": "const s = $('Compose Summary').first().json.stats;\nconst status = $('Log Notification: Sent').isExecuted ? 'sent' : $('Log Notification: Failed').isExecuted ? 'failed' : 'pending';\nreturn [{ json: { ok: true, notification_status: status, stats: s, message: `Summary built: ${s.new_24h} new and ${s.open_total} open complaints. Email ${status === 'pending' ? 'logged as pending (SMTP not configured)' : status}.` } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Every Day at 08:00": {
+      "main": [
+        [
+          {
+            "node": "Collect 24h Statistics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Now Webhook": {
+      "main": [
+        [
+          {
+            "node": "Collect 24h Statistics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect 24h Statistics": {
+      "main": [
+        [
+          {
+            "node": "Compose Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Summary": {
+      "main": [
+        [
+          {
+            "node": "SMTP Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMTP Configured?": {
+      "main": [
+        [
+          {
+            "node": "Send Summary Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Notification: Pending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Summary Email": {
+      "main": [
+        [
+          {
+            "node": "Log Notification: Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Notification: Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Notification: Sent": {
+      "main": [
+        [
+          {
+            "node": "Log Automation Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Notification: Failed": {
+      "main": [
+        [
+          {
+            "node": "Log Automation Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Notification: Pending": {
+      "main": [
+        [
+          {
+            "node": "Log Automation Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Automation Event": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "description": "Daily 24-hour operations summary emailed to the ops team (or logged as pending)."
+  },
+  "tags": []
+}

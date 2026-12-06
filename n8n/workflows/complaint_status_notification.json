@@ -1,0 +1,644 @@
+{
+  "id": "flowopsStatus001",
+  "name": "complaint_status_notification",
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "49b17692-2b1d-4013-a12b-dab5ab137d9d",
+      "name": "Note: Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -380
+      ],
+      "parameters": {
+        "content": "## Status change notification\n**Trigger:** the app POSTs to /webhook/flowops/status-changed after saving a status change.\n\n- Loads the complaint from PostgreSQL (source of truth)\n- Skips stale events (status changed again since)\n- Emails the customer only for **Waiting for Customer**, **Resolved**, **Closed**\n- No SMTP → notification logged **pending**, never sent\n\nThe email is informational and makes no commitments (no refunds or compensation).",
+        "width": 460,
+        "height": 290,
+        "color": 4
+      }
+    },
+    {
+      "id": "9c2ec0a1-04e2-49bb-afed-a233483e9c82",
+      "name": "Status Change Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "flowops/status-changed",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "8568d3f3-b14e-4204-a7b1-8ed64b408e8b",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "flowopsSecret001",
+          "name": "FlowOps Shared Secret"
+        }
+      }
+    },
+    {
+      "id": "bd6fdb2c-a1d4-4201-a633-d42eaf314027",
+      "name": "Validate Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body ?? {};\nconst STATUSES = ['New','Assigned','In Progress','Waiting for Customer','Resolved','Closed'];\nconst valid = /^[0-9a-f-]{36}$/i.test(b.complaint_id ?? '') && STATUSES.includes(b.new_status);\nreturn [{ json: { valid, complaint_id: b.complaint_id, old_status: b.old_status ?? null, new_status: b.new_status, db_payload: JSON.stringify({ id: b.complaint_id }) } }];"
+      }
+    },
+    {
+      "id": "1994223f-b8c5-47f6-a31e-1356ce01b211",
+      "name": "Event Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f00eaf15-1a9e-43e9-a975-cbbec1aae356",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "d6aa0c2c-eb25-4e7f-a5c4-b59350c50f73",
+      "name": "Respond: Invalid Event",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'complaint_id (uuid) and a valid new_status are required.' }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      }
+    },
+    {
+      "id": "da2d9af5-244f-4957-accb-2584b2eb1bfe",
+      "name": "Load Complaint",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        660,
+        -20
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT c.id, c.reference, c.customer_name, c.customer_email, c.subject, c.status FROM complaints c, (SELECT $1::jsonb AS j) p WHERE c.id = (p.j->>'id')::uuid;",
+        "options": {
+          "queryReplacement": "={{ $json.db_payload }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b3094ae1-9a86-406c-af6a-bc6b7e413262",
+      "name": "Respond: Database Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        260
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'Database error while loading the complaint.' }) }}",
+        "options": {
+          "responseCode": 500
+        }
+      }
+    },
+    {
+      "id": "0e8c264d-06e9-496c-aeac-50de79b2cfe7",
+      "name": "Status Still Current?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -40
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d02084e5-be34-44f1-ae58-9b40776059d6",
+              "leftValue": "={{ Boolean($json.id) && $json.status === $('Validate Event').first().json.new_status }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "ad37b726-05b0-4bd7-ae80-543552ac8917",
+      "name": "Respond: Skipped (Stale)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        160
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ message: 'Skipped: complaint not found or status has changed again since this event.' }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "c5c165ae-6bbb-44f6-a745-2cb9d75ee317",
+      "name": "Customer Notification Needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        -60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cb18dafe-5b0a-44b2-a0fd-79cd98c95dc6",
+              "leftValue": "={{ ['Waiting for Customer','Resolved','Closed'].includes($json.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "7e1c60e1-9468-4c79-ab6d-f1d66cb3972f",
+      "name": "Respond: No Email Needed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        120
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ message: 'Status saved. No customer email is sent for ' + $json.status + '.' }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "cc8eb6e0-0782-485b-a63b-d653c45d8488",
+      "name": "Compose Customer Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -80
+      ],
+      "parameters": {
+        "jsCode": "const c = $('Load Complaint').first().json;\nconst lines = {\n  'Waiting for Customer': 'Our team needs a little more information from you to continue. Please reply to this email with any details or photos that could help.',\n  'Resolved': 'Our team has marked your complaint as resolved. If anything is still not right, simply reply to this email and we will reopen it.',\n  'Closed': 'Your complaint has now been closed. Thank you for your patience. If you need anything else, reply to this email.',\n};\nconst subject = `Update on your complaint ${c.reference}: ${c.status}`;\nconst text = [`Hello ${c.customer_name},`, '', `Re: ${c.subject} (${c.reference})`, '', lines[c.status], '', 'Kind regards,', 'Customer Operations Team'].join('\\n');\nreturn [{ json: { complaint_id: c.id, reference: c.reference, recipient: c.customer_email, subject, text } }];"
+      }
+    },
+    {
+      "id": "a57f7728-c519-4ef9-abae-f957dc33e6e0",
+      "name": "SMTP Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        -80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8d0dcd7c-91c9-456c-a11f-b7ce2d8e01ca",
+              "leftValue": "={{ Boolean($env.SMTP_HOST) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "553b7d5f-9572-4ca0-a204-1db175aeeee9",
+      "name": "Send Customer Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1760,
+        -200
+      ],
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_FROM || 'flowops@example.com' }}",
+        "toEmail": "={{ $json.recipient }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "flowopsSmtp00001",
+          "name": "FlowOps SMTP"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "e16a2274-2680-45d9-a13c-85a8aa232cb6",
+      "name": "Log Notification: Sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1980,
+        -300
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (complaint_id, kind, recipient, subject, status, reason, workflow, sent_at)\nSELECT NULLIF(j->>'complaint_id','')::uuid, j->>'kind', NULLIF(j->>'recipient',''), j->>'subject', j->>'status', j->>'reason', j->>'workflow',\n       CASE WHEN j->>'status' = 'sent' THEN now() END\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id, status;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ complaint_id: $('Compose Customer Email').first().json.complaint_id, kind: 'customer_status_update', recipient: $('Compose Customer Email').first().json.recipient, subject: $('Compose Customer Email').first().json.subject, status: 'sent', reason: 'Accepted by the SMTP server.', workflow: 'complaint_status_notification' }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      }
+    },
+    {
+      "id": "ebb53af9-75e3-4f87-a626-f187d6f63c26",
+      "name": "Log Notification: Failed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1980,
+        -120
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (complaint_id, kind, recipient, subject, status, reason, workflow, sent_at)\nSELECT NULLIF(j->>'complaint_id','')::uuid, j->>'kind', NULLIF(j->>'recipient',''), j->>'subject', j->>'status', j->>'reason', j->>'workflow',\n       CASE WHEN j->>'status' = 'sent' THEN now() END\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id, status;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ complaint_id: $('Compose Customer Email').first().json.complaint_id, kind: 'customer_status_update', recipient: $('Compose Customer Email').first().json.recipient, subject: $('Compose Customer Email').first().json.subject, status: 'failed', reason: 'SMTP error: ' + String($json.error?.message ?? $json.error ?? 'unknown').slice(0, 300), workflow: 'complaint_status_notification' }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      }
+    },
+    {
+      "id": "a3c2ccf3-8465-4a6a-a9ee-dd75ef0a914a",
+      "name": "Log Notification: Pending",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1980,
+        60
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (complaint_id, kind, recipient, subject, status, reason, workflow, sent_at)\nSELECT NULLIF(j->>'complaint_id','')::uuid, j->>'kind', NULLIF(j->>'recipient',''), j->>'subject', j->>'status', j->>'reason', j->>'workflow',\n       CASE WHEN j->>'status' = 'sent' THEN now() END\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id, status;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ complaint_id: $('Compose Customer Email').first().json.complaint_id, kind: 'customer_status_update', recipient: $('Compose Customer Email').first().json.recipient, subject: $('Compose Customer Email').first().json.subject, status: 'pending', reason: 'SMTP not configured; email was not sent.', workflow: 'complaint_status_notification' }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      }
+    },
+    {
+      "id": "75259be4-6cd1-4995-a95e-7c0c04d0e513",
+      "name": "Log Automation Event",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2200,
+        -120
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automation_events (workflow, level, event, message, complaint_id, details)\nSELECT j->>'workflow', j->>'level', j->>'event', j->>'message', NULLIF(j->>'complaint_id','')::uuid, j->'details'\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ workflow: 'complaint_status_notification', level: $json.status === 'failed' ? 'error' : $json.status === 'pending' ? 'warning' : 'info', event: 'customer_notification_' + $json.status, complaint_id: $('Compose Customer Email').first().json.complaint_id, message: $('Compose Customer Email').first().json.reference + ': customer update for status \"' + $('Load Complaint').first().json.status + '\" ' + ($json.status === 'sent' ? 'sent' : $json.status === 'failed' ? 'failed to send' : 'logged as pending (SMTP not configured)') + '.' }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "984ff77d-05c0-46c1-a17b-3da07209b649",
+      "name": "Respond: Done",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        -120
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ message: 'Customer notification ' + ($('Log Notification: Sent').isExecuted ? 'sent.' : $('Log Notification: Failed').isExecuted ? 'failed; logged for follow-up.' : 'logged as pending (SMTP not configured).') }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Status Change Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Event": {
+      "main": [
+        [
+          {
+            "node": "Event Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Event Valid?": {
+      "main": [
+        [
+          {
+            "node": "Load Complaint",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: Invalid Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Complaint": {
+      "main": [
+        [
+          {
+            "node": "Status Still Current?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status Still Current?": {
+      "main": [
+        [
+          {
+            "node": "Customer Notification Needed?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: Skipped (Stale)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Notification Needed?": {
+      "main": [
+        [
+          {
+            "node": "Compose Customer Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: No Email Needed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Customer Email": {
+      "main": [
+        [
+          {
+            "node": "SMTP Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMTP Configured?": {
+      "main": [
+        [
+          {
+            "node": "Send Customer Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Notification: Pending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Email": {
+      "main": [
+        [
+          {
+            "node": "Log Notification: Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Notification: Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Notification: Sent": {
+      "main": [
+        [
+          {
+            "node": "Log Automation Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Notification: Failed": {
+      "main": [
+        [
+          {
+            "node": "Log Automation Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Notification: Pending": {
+      "main": [
+        [
+          {
+            "node": "Log Automation Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Automation Event": {
+      "main": [
+        [
+          {
+            "node": "Respond: Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "description": "Emails the customer when a complaint moves to Waiting for Customer, Resolved or Closed."
+  },
+  "tags": []
+}

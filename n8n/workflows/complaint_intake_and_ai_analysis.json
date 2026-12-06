@@ -1,0 +1,807 @@
+{
+  "id": "flowopsIntake001",
+  "name": "complaint_intake_and_ai_analysis",
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "78d0ae53-d8dd-45eb-ac73-f3fb0d92ab5d",
+      "name": "Note: Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -420
+      ],
+      "parameters": {
+        "content": "## Complaint intake + AI analysis\n**Trigger:** POST /webhook/flowops/complaint-intake (header `x-flowops-secret`).\n\n1. Validate fields (mirrors the app's Zod schema)\n2. Skip if the idempotency key is already stored\n3. Call the app's AI service (keys stay in the app)\n4. Re-validate AI JSON; invalid/failed → safe fallback + manual review\n5. ONE SQL statement stores complaint + analysis + audit event\n6. Email ops if SMTP is configured, else log **pending**\n7. Log execution, respond to the app\n\nError paths: AI failure → fallback · DB failure → HTTP 500 · email failure → logged **failed**.",
+        "width": 460,
+        "height": 330,
+        "color": 4
+      }
+    },
+    {
+      "id": "e29785cc-864d-42d4-a0ee-40e9cde8186c",
+      "name": "Note: Credentials",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        420,
+        -420
+      ],
+      "parameters": {
+        "content": "### Credentials used\n- **FlowOps Shared Secret** (Header Auth) – webhook + AI call\n- **FlowOps PostgreSQL**\n- **FlowOps SMTP** (only used when `SMTP_HOST` is set)\n\nCreated automatically by `n8n/docker-entrypoint.sh` from `.env`.",
+        "width": 360,
+        "height": 200,
+        "color": 7
+      }
+    },
+    {
+      "id": "c1d7c998-cbcd-47c2-a897-f231b3e3f011",
+      "name": "Complaint Intake Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "flowops/complaint-intake",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "f7d1d73f-236b-4df8-ad1c-70ea8b59db54",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "flowopsSecret001",
+          "name": "FlowOps Shared Secret"
+        }
+      }
+    },
+    {
+      "id": "2f8a3625-fc9e-4641-a8e4-ccec2059c919",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Mirrors web/src/lib/domain.ts complaintInputSchema. Never trust the caller.\nconst body = $input.first().json.body ?? {};\nconst errors = {};\nconst str = (k) => (typeof body[k] === 'string' ? body[k].trim() : '');\nconst need = (k, label, min, max) => {\n  const v = str(k);\n  if (v.length < min) errors[k] = v ? `${label} must be at least ${min} characters` : `${label} is required`;\n  else if (v.length > max) errors[k] = `${label} must be at most ${max} characters`;\n  return v;\n};\nconst payload = {\n  customer_name: need('customer_name', 'Customer name', 2, 120),\n  customer_email: need('customer_email', 'Customer email', 3, 254).toLowerCase(),\n  subject: need('subject', 'Subject', 3, 200),\n  description: need('description', 'Description', 10, 5000),\n  product: need('product', 'Product or service', 2, 120),\n  submitted_on: str('submitted_on'),\n  idempotency_key: str('idempotency_key'),\n};\nif (payload.customer_email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(payload.customer_email)) errors.customer_email = 'Enter a valid email address';\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(payload.submitted_on) || isNaN(Date.parse(payload.submitted_on))) errors.submitted_on = 'Use the format YYYY-MM-DD';\nif (!/^[A-Za-z0-9_-]{8,100}$/.test(payload.idempotency_key)) errors.idempotency_key = 'A valid idempotency key is required';\nreturn [{ json: { valid: Object.keys(errors).length === 0, errors, payload } }];"
+      }
+    },
+    {
+      "id": "a4a24a50-2680-46c1-adb0-f4c27ef0ae91",
+      "name": "Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2e1d677a-b5b6-4bdb-a057-c740c70898ed",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "1ae32f72-bc1b-470e-aec0-fb80c94b601a",
+      "name": "Respond: Invalid Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'Please correct the highlighted fields.', fields: $json.errors }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      }
+    },
+    {
+      "id": "a72b1e61-8e33-4e7c-afe5-6fe1c4e2e863",
+      "name": "Check Existing Submission",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        660,
+        -20
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT c.id, c.reference FROM complaints c, (SELECT $1::jsonb AS j) p WHERE c.idempotency_key = p.j->>'idempotency_key' LIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ idempotency_key: $json.payload.idempotency_key }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "dd359c02-a1c3-4f3d-ad1e-6a6006a8580f",
+      "name": "Already Stored?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -40
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "167210df-9526-44fe-a4d3-1184e2f9de50",
+              "leftValue": "={{ Boolean($json.id) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "3d158f49-f788-4d06-aa6e-0923854a9961",
+      "name": "Respond: Duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        -220
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ complaint_id: $json.id, reference: $json.reference, duplicate: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "4504d491-7b1c-44e8-a508-d17dfd616074",
+      "name": "Call AI Analysis Service",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.FLOWOPS_APP_URL || 'http://flowops-web:3000') + '/api/internal/ai/analyze' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ subject: $('Validate Request').first().json.payload.subject, description: $('Validate Request').first().json.payload.description, product: $('Validate Request').first().json.payload.product }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "flowopsSecret001",
+          "name": "FlowOps Shared Secret"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b3e4143a-24f4-426e-ac1f-3d32f1dba0d5",
+      "name": "Validate AI Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -60
+      ],
+      "parameters": {
+        "jsCode": "// Defence in depth: the app already validated, but n8n checks the contract again before saving.\nconst r = $input.first().json;\nconst CATEGORIES = ['Installation','Technical Support','Billing','Delivery','Product Defect','Customer Service','Other'];\nconst PRIORITIES = ['Low','Medium','High','Critical'];\nconst SENTIMENTS = ['Positive','Neutral','Negative'];\nconst DEPARTMENTS = ['Field Services','Technical Support','Finance & Billing','Logistics','Quality Assurance','Customer Care'];\nconst a = r.analysis ?? {};\nconst problems = [];\nif (!['live','demo','fallback'].includes(r.mode)) problems.push('mode');\nif (!CATEGORIES.includes(a.category)) problems.push('category');\nif (!PRIORITIES.includes(a.priority)) problems.push('priority');\nif (!SENTIMENTS.includes(a.sentiment)) problems.push('sentiment');\nif (!DEPARTMENTS.includes(a.suggested_department)) problems.push('suggested_department');\nif (typeof a.summary !== 'string' || a.summary.length < 5) problems.push('summary');\nif (typeof a.suggested_next_action !== 'string' || a.suggested_next_action.length < 5) problems.push('suggested_next_action');\nif (typeof a.escalation_recommended !== 'boolean') problems.push('escalation_recommended');\nif (problems.length) {\n  return [{ json: { ai_ok: false, ai_error: 'AI result failed n8n validation: ' + problems.join(', '), provider: r.provider ?? 'unknown', model: r.model ?? null } }];\n}\nreturn [{ json: { ai_ok: true, result: r } }];"
+      }
+    },
+    {
+      "id": "e56c7c8f-1d8c-402c-ab43-2d9b727ffb29",
+      "name": "AI Failure Fallback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        140
+      ],
+      "parameters": {
+        "jsCode": "// The AI service could not be reached (after retries) or returned an HTTP error.\nconst err = $input.first().json.error;\nconst message = typeof err === 'string' ? err : (err?.message ?? 'AI analysis service unavailable');\nreturn [{ json: { ai_ok: false, ai_error: 'AI service request failed: ' + String(message).slice(0, 300), provider: 'unavailable', model: null } }];"
+      }
+    },
+    {
+      "id": "b1696c2e-2fd4-41e7-a9d2-8961637f3357",
+      "name": "Build Database Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Combines the validated request with the AI result, or with safe defaults + manual review.\nconst req = $('Validate Request').first().json.payload;\nconst x = $input.first().json;\nlet analysis, requires_manual_review;\nif (x.ai_ok) {\n  const r = x.result;\n  analysis = { ...r.analysis, mode: r.mode, provider: r.provider, model: r.model, error: r.error ?? null, latency_ms: r.latency_ms ?? null, raw: r.raw ?? null };\n  requires_manual_review = Boolean(r.requires_manual_review) || r.mode === 'fallback';\n} else {\n  analysis = {\n    mode: 'fallback', provider: x.provider, model: x.model,\n    category: 'Other', priority: 'Medium', sentiment: 'Neutral',\n    summary: (req.subject + ' — automatic analysis unavailable; needs manual review.').slice(0, 300),\n    suggested_department: 'Customer Care',\n    suggested_next_action: 'Manual review required: read the complaint, set category and priority, and assign a department.',\n    escalation_recommended: false, error: x.ai_error, latency_ms: null, raw: null,\n  };\n  requires_manual_review = true;\n}\nconst record = { ...req, processed_via: 'n8n', requires_manual_review, analysis };\nreturn [{ json: { record, db_payload: JSON.stringify(record) } }];"
+      }
+    },
+    {
+      "id": "8d64bf71-ac8e-4d86-a04b-e99c13658e75",
+      "name": "Save Complaint + Analysis",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH p AS (SELECT $1::jsonb AS j),\nexisting AS (\n  SELECT c.id, c.reference FROM complaints c, p WHERE c.idempotency_key = p.j->>'idempotency_key'\n),\nins AS (\n  INSERT INTO complaints (customer_name, customer_email, subject, description, product, submitted_on,\n                          status, category, priority, department, requires_manual_review, idempotency_key, processed_via)\n  SELECT j->>'customer_name', lower(j->>'customer_email'), j->>'subject', j->>'description', j->>'product',\n         (j->>'submitted_on')::date, 'New', j->'analysis'->>'category', j->'analysis'->>'priority',\n         j->'analysis'->>'suggested_department', (j->>'requires_manual_review')::boolean,\n         j->>'idempotency_key', j->>'processed_via'\n  FROM p\n  WHERE NOT EXISTS (SELECT 1 FROM existing)\n  ON CONFLICT (idempotency_key) DO NOTHING\n  RETURNING id, reference\n),\nana AS (\n  INSERT INTO ai_analyses (complaint_id, mode, provider, model, category, priority, sentiment, summary,\n                           suggested_department, suggested_action, escalation_recommended, error, latency_ms, raw_response)\n  SELECT ins.id, a->>'mode', a->>'provider', a->>'model', a->>'category', a->>'priority', a->>'sentiment',\n         a->>'summary', a->>'suggested_department', a->>'suggested_next_action',\n         (a->>'escalation_recommended')::boolean, a->>'error', (a->>'latency_ms')::int, a->'raw'\n  FROM ins, (SELECT j->'analysis' AS a FROM p) x\n  RETURNING complaint_id\n),\nev AS (\n  INSERT INTO complaint_events (complaint_id, event_type, new_value, actor)\n  SELECT ins.id, 'created', 'New',\n         CASE WHEN p.j->>'processed_via' = 'n8n' THEN 'n8n · complaint_intake_and_ai_analysis' ELSE 'app · direct intake' END\n  FROM ins, p\n  RETURNING complaint_id\n)\nSELECT id, reference, true AS created FROM ins\nUNION ALL\nSELECT id, reference, false AS created FROM existing;",
+        "options": {
+          "queryReplacement": "={{ $json.db_payload }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "4fe4f395-2db0-48fc-abb7-d628c17e26ec",
+      "name": "Respond: Database Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        260
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'The complaint could not be stored (database error).', detail: String($json.error?.message ?? $json.error ?? 'unknown').slice(0, 300) }) }}",
+        "options": {
+          "responseCode": 500
+        }
+      }
+    },
+    {
+      "id": "fd15585b-f62e-4fe2-a1f4-7159ebeac81c",
+      "name": "Newly Created?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        -20
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "73ee81a3-c705-465c-a1ad-9476fff548f2",
+              "leftValue": "={{ $json.created === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "0ae8ac44-79c1-48d8-a6da-23b893db7c61",
+      "name": "Compose Ops Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        -40
+      ],
+      "parameters": {
+        "jsCode": "const saved = $('Save Complaint + Analysis').first().json;\nconst rec = $('Build Database Record').first().json.record;\nconst a = rec.analysis;\nconst subject = `[FlowOps] New ${a.priority} complaint ${saved.reference}: ${rec.subject}`.slice(0, 200);\nconst text = [\n  `Reference: ${saved.reference}`,\n  `Customer: ${rec.customer_name} <${rec.customer_email}>`,\n  `Product: ${rec.product}`,\n  `Category / priority: ${a.category} / ${a.priority}  (analysis: ${a.mode})`,\n  `Suggested department: ${a.suggested_department}`,\n  `Escalation recommended: ${a.escalation_recommended ? 'YES' : 'no'}`,\n  rec.requires_manual_review ? 'MANUAL REVIEW REQUIRED: AI analysis was unavailable or invalid.' : '',\n  '',\n  `Summary: ${a.summary}`,\n  `Suggested next action (recommendation only): ${a.suggested_next_action}`,\n  '',\n  `Open: ${($env.FLOWOPS_PUBLIC_URL || 'http://localhost:3010')}/complaints/${saved.id}`,\n].filter((l) => l !== '').join('\\n');\nreturn [{ json: { complaint_id: saved.id, reference: saved.reference, recipient: $env.OPS_NOTIFICATION_EMAIL || '', subject, text } }];"
+      }
+    },
+    {
+      "id": "d7cf1704-e370-4bed-a765-c1546c49a4ce",
+      "name": "SMTP Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2420,
+        -40
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d7c4ef73-e17f-456e-a130-cf2dff8eb963",
+              "leftValue": "={{ Boolean($env.SMTP_HOST) && Boolean($env.OPS_NOTIFICATION_EMAIL) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "b354ec5a-6c71-4efb-ad17-68b3b8699b86",
+      "name": "Send Ops Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2640,
+        -160
+      ],
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_FROM || 'flowops@example.com' }}",
+        "toEmail": "={{ $json.recipient }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "flowopsSmtp00001",
+          "name": "FlowOps SMTP"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b83b0972-16d9-4310-a534-fc7ea85bf1f7",
+      "name": "Log Notification: Sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2860,
+        -260
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (complaint_id, kind, recipient, subject, status, reason, workflow, sent_at)\nSELECT NULLIF(j->>'complaint_id','')::uuid, j->>'kind', NULLIF(j->>'recipient',''), j->>'subject', j->>'status', j->>'reason', j->>'workflow',\n       CASE WHEN j->>'status' = 'sent' THEN now() END\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id, status;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ complaint_id: $('Compose Ops Email').first().json.complaint_id, kind: 'ops_new_complaint', recipient: $('Compose Ops Email').first().json.recipient, subject: $('Compose Ops Email').first().json.subject, status: 'sent', reason: 'Accepted by the SMTP server.', workflow: 'complaint_intake_and_ai_analysis' }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      }
+    },
+    {
+      "id": "fa80bae3-1902-4519-a468-dd94d3db6be3",
+      "name": "Log Notification: Failed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2860,
+        -80
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (complaint_id, kind, recipient, subject, status, reason, workflow, sent_at)\nSELECT NULLIF(j->>'complaint_id','')::uuid, j->>'kind', NULLIF(j->>'recipient',''), j->>'subject', j->>'status', j->>'reason', j->>'workflow',\n       CASE WHEN j->>'status' = 'sent' THEN now() END\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id, status;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ complaint_id: $('Compose Ops Email').first().json.complaint_id, kind: 'ops_new_complaint', recipient: $('Compose Ops Email').first().json.recipient, subject: $('Compose Ops Email').first().json.subject, status: 'failed', reason: 'SMTP error: ' + String($json.error?.message ?? $json.error ?? 'unknown').slice(0, 300), workflow: 'complaint_intake_and_ai_analysis' }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      }
+    },
+    {
+      "id": "a06ffa64-d84e-4fcd-a448-1640441f2f50",
+      "name": "Log Notification: Pending",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2860,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (complaint_id, kind, recipient, subject, status, reason, workflow, sent_at)\nSELECT NULLIF(j->>'complaint_id','')::uuid, j->>'kind', NULLIF(j->>'recipient',''), j->>'subject', j->>'status', j->>'reason', j->>'workflow',\n       CASE WHEN j->>'status' = 'sent' THEN now() END\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id, status;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ complaint_id: $('Compose Ops Email').first().json.complaint_id, kind: 'ops_new_complaint', recipient: $('Compose Ops Email').first().json.recipient, subject: $('Compose Ops Email').first().json.subject, status: 'pending', reason: 'SMTP not configured; email was not sent.', workflow: 'complaint_intake_and_ai_analysis' }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      }
+    },
+    {
+      "id": "8cef3206-6d59-4572-a960-cb029191e7ea",
+      "name": "Log Automation Event",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        3080,
+        -80
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automation_events (workflow, level, event, message, complaint_id, details)\nSELECT j->>'workflow', j->>'level', j->>'event', j->>'message', NULLIF(j->>'complaint_id','')::uuid, j->'details'\nFROM (SELECT $1::jsonb AS j) p\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ workflow: 'complaint_intake_and_ai_analysis', level: $('Build Database Record').first().json.record.requires_manual_review ? 'warning' : 'info', event: 'complaint_processed', complaint_id: $('Save Complaint + Analysis').first().json.id, message: 'Complaint ' + $('Save Complaint + Analysis').first().json.reference + ' stored (analysis: ' + $('Build Database Record').first().json.record.analysis.mode + ', notification: ' + $json.status + ')' + ($('Build Database Record').first().json.record.analysis.error ? '. AI error: ' + $('Build Database Record').first().json.record.analysis.error : ''), details: { notification_status: $json.status } }) }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "flowopsPostgres1",
+          "name": "FlowOps PostgreSQL"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "480c0588-f1cd-4b5e-a799-7b8e2d5ce4d2",
+      "name": "Respond: Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3300,
+        -80
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ complaint_id: $('Save Complaint + Analysis').first().json.id, reference: $('Save Complaint + Analysis').first().json.reference, duplicate: false, ai_mode: $('Build Database Record').first().json.record.analysis.mode, requires_manual_review: $('Build Database Record').first().json.record.requires_manual_review, notification_status: $('Log Notification: Sent').isExecuted ? 'sent' : $('Log Notification: Failed').isExecuted ? 'failed' : 'pending' }) }}",
+        "options": {
+          "responseCode": 201
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Complaint Intake Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Request Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Valid?": {
+      "main": [
+        [
+          {
+            "node": "Check Existing Submission",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: Invalid Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Existing Submission": {
+      "main": [
+        [
+          {
+            "node": "Already Stored?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already Stored?": {
+      "main": [
+        [
+          {
+            "node": "Respond: Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call AI Analysis Service",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call AI Analysis Service": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Failure Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate AI Result": {
+      "main": [
+        [
+          {
+            "node": "Build Database Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Failure Fallback": {
+      "main": [
+        [
+          {
+            "node": "Build Database Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Database Record": {
+      "main": [
+        [
+          {
+            "node": "Save Complaint + Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Complaint + Analysis": {
+      "main": [
+        [
+          {
+            "node": "Newly Created?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Newly Created?": {
+      "main": [
+        [
+          {
+            "node": "Compose Ops Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Ops Email": {
+      "main": [
+        [
+          {
+            "node": "SMTP Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMTP Configured?": {
+      "main": [
+        [
+          {
+            "node": "Send Ops Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Notification: Pending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Ops Email": {
+      "main": [
+        [
+          {
+            "node": "Log Notification: Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Notification: Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Notification: Sent": {
+      "main": [
+        [
+          {
+            "node": "Log Automation Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Notification: Failed": {
+      "main": [
+        [
+          {
+            "node": "Log Automation Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Notification: Pending": {
+      "main": [
+        [
+          {
+            "node": "Log Automation Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Automation Event": {
+      "main": [
+        [
+          {
+            "node": "Respond: Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "description": "Webhook intake → validation → AI analysis → PostgreSQL → ops notification → response."
+  },
+  "tags": []
+}
