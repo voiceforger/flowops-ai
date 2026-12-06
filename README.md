@@ -6,6 +6,15 @@ It runs **without paid API keys**. A clearly labelled, deterministic demo mode s
 
 > All data is synthetic. Demo customers use the reserved `example.com` domain.
 
+![Operations dashboard](screenshots/01-dashboard.png)
+
+| | |
+|---|---|
+| ![Complaint detail with AI analysis](screenshots/03-complaint-detail.png) | ![Reports](screenshots/05-reports.png) |
+| ![Complaints list](screenshots/02-complaints.png) | ![Automation status](screenshots/06-automation-status.png) |
+
+More in [screenshots/](screenshots/).
+
 ---
 
 ## Features
@@ -79,7 +88,7 @@ Next.js 16.5 (App Router, TypeScript, Cache Components) · React 19.3 · Tailwin
 │   ├── scripts/                    # migrate + synthetic seed
 │   ├── tests/                      # Vitest unit tests
 │   └── Dockerfile
-├── screenshots/                    # add screenshots here
+├── screenshots/                    # app screenshots (1440 px, synthetic data)
 └── ARCHITECTURE.md · SETUP.md · TESTING.md · DEMO.md
 ```
 

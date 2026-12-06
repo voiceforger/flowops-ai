@@ -11,25 +11,25 @@ export function ComplaintTable({ rows, compact = false }: { rows: ComplaintRow[]
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-border text-xs text-ink-muted">
-              <th className="px-4 py-2.5 font-medium">Reference</th>
-              <th className="px-4 py-2.5 font-medium">Subject</th>
-              <th className="px-4 py-2.5 font-medium">Category</th>
-              <th className="px-4 py-2.5 font-medium">Priority</th>
-              <th className="px-4 py-2.5 font-medium">Status</th>
-              {!compact && <th className="hidden px-4 py-2.5 font-medium xl:table-cell">Department</th>}
-              {!compact && <th className="hidden px-4 py-2.5 font-medium xl:table-cell">Analysis</th>}
-              <th className="px-4 py-2.5 text-right font-medium">Received</th>
+              <th className="pl-4 pr-3 py-2.5 font-medium">Reference</th>
+              <th className="px-3 py-2.5 font-medium">Subject</th>
+              <th className={`px-3 py-2.5 font-medium ${compact ? "hidden 2xl:table-cell" : ""}`}>Category</th>
+              <th className="px-3 py-2.5 font-medium">Priority</th>
+              <th className="px-3 py-2.5 font-medium">Status</th>
+              {!compact && <th className="hidden px-3 py-2.5 font-medium xl:table-cell">Department</th>}
+              {!compact && <th className="hidden px-3 py-2.5 font-medium xl:table-cell">Analysis</th>}
+              <th className="pl-3 pr-4 py-2.5 text-right font-medium">Received</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((c) => (
               <tr key={c.id} className="group border-b border-border/70 last:border-0 hover:bg-surface-muted/60">
-                <td className="px-4 py-3 align-top">
+                <td className="pl-4 pr-3 py-3 align-top">
                   <Link href={`/complaints/${c.id}`} className="whitespace-nowrap font-mono text-xs font-medium text-accent hover:underline">
                     {c.reference}
                   </Link>
                 </td>
-                <td className="max-w-xs px-4 py-3 align-top">
+                <td className={`${compact ? "max-w-[18rem]" : "max-w-xs"} px-3 py-3 align-top`}>
                   <Link href={`/complaints/${c.id}`} className="block truncate font-medium text-ink group-hover:text-accent-strong">
                     {c.subject}
                   </Link>
@@ -40,22 +40,22 @@ export function ComplaintTable({ rows, compact = false }: { rows: ComplaintRow[]
                     </div>
                   )}
                 </td>
-                <td className="px-4 py-3 align-top">
+                <td className={`px-3 py-3 align-top ${compact ? "hidden 2xl:table-cell" : ""}`}>
                   <CategoryBadge category={c.category} />
                 </td>
-                <td className="px-4 py-3 align-top">
+                <td className="px-3 py-3 align-top">
                   <PriorityBadge priority={c.priority} />
                 </td>
-                <td className="px-4 py-3 align-top">
+                <td className="px-3 py-3 align-top">
                   <StatusBadge status={c.status} />
                 </td>
-                {!compact && <td className="hidden whitespace-nowrap px-4 py-3 align-top text-ink-secondary xl:table-cell">{c.department}</td>}
+                {!compact && <td className="hidden whitespace-nowrap px-3 py-3 align-top text-ink-secondary xl:table-cell">{c.department}</td>}
                 {!compact && (
-                  <td className="hidden px-4 py-3 align-top xl:table-cell">
+                  <td className="hidden px-3 py-3 align-top xl:table-cell">
                     <AnalysisModeBadge mode={c.analysis_mode} />
                   </td>
                 )}
-                <td className="whitespace-nowrap px-4 py-3 text-right align-top text-xs text-ink-muted" title={new Date(c.created_at).toLocaleString()}>
+                <td className="whitespace-nowrap pl-3 pr-4 py-3 text-right align-top text-xs text-ink-muted" title={new Date(c.created_at).toLocaleString()}>
                   {relativeTime(c.created_at)}
                 </td>
               </tr>
