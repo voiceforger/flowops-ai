@@ -13,7 +13,11 @@ It runs **without paid API keys**. A clearly labelled, deterministic demo mode s
 | ![Complaint detail with AI analysis](screenshots/03-complaint-detail.png) | ![Reports](screenshots/05-reports.png) |
 | ![Complaints list](screenshots/02-complaints.png) | ![Automation status](screenshots/06-automation-status.png) |
 
-More in [screenshots/](screenshots/).
+The n8n intake workflow, with separate error paths for invalid input, duplicates, AI failure, database failure and email failure:
+
+![n8n complaint intake and AI analysis workflow](screenshots/10-n8n-complaint-intake-and-ai-analysis-workflow.png)
+
+More in [screenshots/](screenshots/), including the status-notification and daily-summary workflows.
 
 ---
 

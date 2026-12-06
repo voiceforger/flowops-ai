@@ -11,5 +11,8 @@ Captured on 6 December 2026 at 1440 px wide (full page, light theme) from the ru
 | `05-reports.png` | Reports: resolution metrics and charts by date, category, priority and status |
 | `06-automation-status.png` | Automation Status: service health, workflow counts, execution log |
 | `07-settings.png` | Settings: effective configuration (secrets shown only as set/not set) and the AI test sandbox |
+| `08-n8n-complaint-status-workflow.png` | n8n: `complaint_status_notification` workflow |
+| `09-n8n-daily-operations-summary-workflow.png` | n8n: `daily_operations_summary` workflow (schedule + run-now webhook) |
+| `10-n8n-complaint-intake-and-ai-analysis-workflow.png` | n8n: `complaint_intake_and_ai_analysis` workflow with its error branches |
 
-Not included: the n8n editor, which needs your local n8n owner account. To add one, open <http://localhost:5680>, open `complaint_intake_and_ai_analysis` and save a screenshot here as `08-n8n-intake-workflow.png`.
+Screenshots 01–07 are of the app; 08–10 are of the n8n editor.
