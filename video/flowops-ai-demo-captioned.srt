@@ -1,0 +1,193 @@
+1
+00:00:00,000 --> 00:00:06,560
+This is FlowOps AI, an intelligent operations
+automation platform for customer complaints.
+
+2
+00:00:06,960 --> 00:00:09,840
+Support teams get buried in unstructured complaints.
+
+3
+00:00:10,000 --> 00:00:13,770
+FlowOps reads each one, prioritizes it, routes it,
+
+4
+00:00:13,820 --> 00:00:15,600
+and tracks it to resolution.
+
+5
+00:00:16,340 --> 00:00:19,220
+The dashboard shows live figures from PostgreSQL.
+
+6
+00:00:19,440 --> 00:00:23,680
+Volume over 30 days, the priority
+mix, and average resolution time.
+
+7
+00:00:23,980 --> 00:00:28,650
+Demo mode is clearly labeled, and anything
+needing a human check is flagged.
+
+8
+00:00:28,700 --> 00:00:30,800
+A staff member logs a new complaint.
+
+9
+00:00:31,100 --> 00:00:35,820
+Here, a customer reports that their EV charger
+cable is overheating and smells of burning.
+
+10
+00:00:36,240 --> 00:00:39,600
+The form is validated in the
+browser and again on the server.
+
+11
+00:00:39,840 --> 00:00:43,600
+On submit, it goes to an n8n
+workflow through a secured webhook.
+
+12
+00:00:44,160 --> 00:00:45,820
+Seconds later, it's back.
+
+13
+00:00:45,900 --> 00:00:50,000
+Critical priority, escalation
+recommended, and routed to a department.
+
+14
+00:00:50,200 --> 00:00:51,650
+The AI only recommends.
+
+15
+00:00:51,700 --> 00:00:52,900
+People decide.
+
+16
+00:00:53,380 --> 00:00:55,530
+This is the workflow behind it.
+
+17
+00:00:55,580 --> 00:01:00,800
+Validation, duplicate checks, AI
+analysis, and one atomic database write.
+
+18
+00:01:00,980 --> 00:01:03,020
+Every failure has its own path.
+
+19
+00:01:03,740 --> 00:01:07,410
+Opening the case shows the original
+complaint and the AI analysis,
+
+20
+00:01:07,460 --> 00:01:09,120
+labeled with how it was produced.
+
+21
+00:01:09,720 --> 00:01:12,540
+The agent moves the case to resolved and saves.
+
+22
+00:01:12,740 --> 00:01:17,940
+That change is recorded in an audit trail, and it
+triggers a second workflow to notify the customer.
+
+23
+00:01:18,360 --> 00:01:19,920
+They add an internal note.
+
+24
+00:01:20,100 --> 00:01:24,600
+Notes, notifications, and the full
+activity history all live in PostgreSQL,
+
+25
+00:01:25,040 --> 00:01:29,280
+and an email is never marked as sent
+unless a mail server actually accepted it.
+
+26
+00:01:29,900 --> 00:01:34,680
+The status workflow emails the customer only
+for meaningful changes and skip stale events.
+
+27
+00:01:35,440 --> 00:01:37,160
+Every complaint is searchable.
+
+28
+00:01:37,360 --> 00:01:40,970
+Here, we filter to high and critical
+cases that are still unresolved,
+
+29
+00:01:41,020 --> 00:01:44,680
+then search by keyword across
+customers, subjects, and products.
+
+30
+00:01:44,800 --> 00:01:47,910
+Reports show the resolution rate plus the average,
+
+31
+00:01:47,960 --> 00:01:54,150
+median, and 90th percentile resolution time, honest
+numbers rather than a single flattering average.
+
+32
+00:01:54,200 --> 00:01:57,490
+Switch the range, review volume by category, priority,
+
+33
+00:01:57,540 --> 00:02:01,430
+and status, and export everything to CSV with one click,
+
+34
+00:02:01,480 --> 00:02:03,960
+protected against spreadsheet formula injection.
+
+35
+00:02:04,500 --> 00:02:07,490
+Automation status shows the live health of the database,
+
+36
+00:02:07,540 --> 00:02:10,030
+n8n, the AI provider, and email.
+
+37
+00:02:10,080 --> 00:02:13,880
+The daily summary can be run on
+demand, and every run is logged.
+
+38
+00:02:14,280 --> 00:02:19,620
+Every morning at 8, this workflow emails the
+operations team a summary of the last 24 hours.
+
+39
+00:02:19,840 --> 00:02:22,070
+API keys never leave the server.
+
+40
+00:02:22,120 --> 00:02:24,400
+The screen shows only whether each one is set.
+
+41
+00:02:24,760 --> 00:02:27,890
+One setting switches between OpenAI, Gemini, Groq,
+
+42
+00:02:27,940 --> 00:02:30,920
+or demo mode, and you can test it right here.
+
+43
+00:02:31,220 --> 00:02:35,900
+FlowOps AI. Built with Next.js, n8n, Postgres, and Docker.
+
+44
+00:02:35,960 --> 00:02:37,160
+Thanks for watching!
